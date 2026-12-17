@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gesture Share</title>
+<style>
+:root{--bg:#e9edf0;--ink:#16212b;--mute:#5b6b78;--card:#fff;--line:#c9d2d9;--acc:#e8590c;--ok:#1b7f4b}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 "Trebuchet MS",Verdana,sans-serif;background:var(--bg);color:var(--ink);padding:16px;max-width:560px;margin:auto}
+h1{font:700 26px/1.1 Georgia,serif;margin:4px 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+label{font-size:14px;color:var(--mute)}
+input[type=text]{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;font:inherit;margin:4px 0 8px}
+button{font:inherit;border:0;border-radius:8px;padding:10px 14px;background:var(--ink);color:#fff;cursor:pointer}
+button.acc{background:var(--acc)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.chip{background:#f3f6f8;border:2px solid var(--line);color:var(--ink)}
+.chip.sel{border-color:var(--acc);background:#fff1e8}
+#stage{position:relative;border-radius:10px;overflow:hidden;background:#0d141a;aspect-ratio:4/3}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#state{position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.65);color:#fff;padding:4px 10px;border-radius:20px;font-size:14px}
+#state.grab{background:var(--acc)}
+#msg{min-height:22px;font-weight:700}
+#got a{color:var(--ok);font-weight:700}
+#got div{padding:4px 0;border-top:1px solid var(--line)}
+small{color:var(--mute)}
+</style>
+</head>
+<body>
+<h1>Gesture Share</h1>
+
+<div class="card" id="setup">
+  <label for="room">Room name (same on every device)</label>
+  <input type="text" id="room" value="plant">
+  <label for="name">This device's name</label>
+  <input type="text" id="name" placeholder="e.g. Electrical PC">
+  <button class="acc" id="join">Join room</button>
+</div>
+
+<div class="card" id="main" hidden>
+  <div class="row"><b id="me"></b><small id="role"></small></div>
+  <p><label>1. Pick a file</label><br><input type="file" id="file"> <small id="fname"></small></p>
+  <p><label>2. Tap the device to send to</label></p>
+  <div class="row" id="peers"><small>No other device yet. Open this page on another device and join the same room.</small></div>
+  <p><label><input type="checkbox" id="catch"> Throw to whichever phone catches it</label><br><small>That phone shows an open palm to its camera, or taps Catch.</small></p>
+  <div id="incoming" class="row" hidden><b id="incTxt"></b><button class="acc" id="catchBtn">Catch</button></div>
+  <p><label>3. Make a fist to grab, then open your hand to throw</label></p>
+  <div id="stage"><video id="v" playsinline muted></video><canvas id="c"></canvas><div id="state">Camera off</div></div>
+  <div class="row" style="margin-top:10px"><button id="cam">Start camera</button><button class="acc" id="send">Send now</button></div>
+  <p id="msg"></p>
+</div>
+
+<div class="card" id="got" hidden><b>Received files</b></div>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let peer,isHub=false,myId,myName,roster={},hubConns={},target=null,file=null,hubConn=null,offer=null,state='idle',cool=0;
+const say=t=>$('msg').textContent=t;
+
+// ---------- Room & roster ----------
+$('join').onclick=()=>{
+  const room=($('room').value.trim()||'plant').toLowerCase().replace(/[^a-z0-9]/g,'');
+  myName=$('name').value.trim()||('Device-'+Math.floor(Math.random()*900+100));
+  $('setup').hidden=true;$('main').hidden=false;$('me').textContent=myName;
+  startPeer('gs-'+room+'-hub',true,room);
+};
+function startPeer(id,asHub,room){
+  peer=new Peer(id);
+  peer.on('open',pid=>{
+    myId=pid;isHub=asHub;
+    if(isHub){roster[myId]=myName;$('role').textContent='(room host)';renderPeers();}
+    else{
+      $('role').textContent='(joined)';
+      hubConn=peer.connect('gs-'+room+'-hub');
+      hubConn.on('open',()=>hubConn.send({t:'hi',id:myId,name:myName}));
+      hubConn.on('data',d=>{if(d&&d.t==='roster'){roster=d.list;renderPeers();}});
+    }
+  });
+  peer.on('error',e=>{
+    if(e.type==='unavailable-id'&&asHub){peer.destroy();startPeer('gs-'+room+'-'+Math.random().toString(36).slice(2,8),false,room);}
+    else say('Connection problem: '+e.type);
+  });
+  peer.on('connection',c=>{
+    c.on('data',d=>onData(c,d));
+    c.on('close',()=>{if(isHub&&c._pid&&hubConns[c._pid]){delete hubConns[c._pid];delete roster[c._pid];broadcast();renderPeers();}});
+  });
+}
+function broadcast(){Object.values(hubConns).forEach(c=>c.open&&c.send({t:'roster',list:roster}));}
+function renderPeers(){
+  const box=$('peers');box.innerHTML='';
+  const ids=Object.keys(roster).filter(i=>i!==myId);
+  if(!ids.length){box.innerHTML='<small>No other device yet. Open this page on another device and join the same room.</small>';target=null;return;}
+  if(!ids.includes(target))target=ids.length===1?ids[0]:null;
+  ids.forEach(i=>{const b=document.createElement('button');b.className='chip'+(i===target?' sel':'');b.textContent=roster[i];b.onclick=()=>{target=i;renderPeers();};box.appendChild(b);});
+}
+
+// ---------- Receive ----------
+function onData(c,d){
+  if(d&&d.t==='hi'&&isHub){c._pid=d.id;hubConns[d.id]=c;roster[d.id]=d.name;broadcast();renderPeers();return;}
+  if(d&&d.t==='offer'){offer={c,file:d.file};$('incoming').hidden=false;$('incTxt').textContent=d.name+' is throwing '+d.file+'. Show open palm to catch.';
+    setTimeout(()=>{if(offer&&offer.c===c){offer=null;$('incoming').hidden=true;}},12000);return;}
+  if(d&&d.t==='meta'){c._rx={meta:d,parts:[],n:0};say('Receiving '+d.name+'...');return;}
+  if(d&&d.t==='end'&&c._rx){
+    const m=c._rx.meta,url=URL.createObjectURL(new Blob(c._rx.parts,{type:m.type}));
+    const row=document.createElement('div'),a=document.createElement('a');
+    a.href=url;a.download=m.name;a.textContent=m.name+' ('+(m.size/1024).toFixed(0)+' KB) from '+m.from;
+    row.appendChild(a);$('got').appendChild(row);$('got').hidden=false;
+    a.click();say('Received '+m.name);c._rx=null;return;
+  }
+  if(c._rx&&(d instanceof ArrayBuffer||ArrayBuffer.isView(d))){c._rx.parts.push(d);}
+}
+
+function catchNow(){if(!offer)return;offer.c.send({t:'catch'});say('Catching '+offer.file+'...');offer=null;$('incoming').hidden=true;}
+$('catchBtn').onclick=catchNow;
+
+// ---------- Send ----------
+$('file').onchange=e=>{file=e.target.files[0]||null;$('fname').textContent=file?file.name:'';};
+async function stream(c){
+  c.send({t:'meta',name:file.name,size:file.size,type:file.type,from:myName});
+  const CH=16384,dc=c.dataChannel;let off=0;
+  while(off<file.size){
+    if(dc.bufferedAmount>1048576){await new Promise(r=>setTimeout(r,30));continue;}
+    c.send(await file.slice(off,off+CH).arrayBuffer());off+=CH;
+    say('Sending '+Math.min(100,Math.round(off/file.size*100))+'%');
+  }
+  while(dc.bufferedAmount>0)await new Promise(r=>setTimeout(r,30));
+  c.send({t:'end'});setTimeout(()=>c.close(),1500);
+}
+const openConn=c=>new Promise((ok,no)=>{c.on('open',ok);c.on('error',no);setTimeout(no,10000);});
+async function sendFile(){
+  if(!file)return say('Pick a file first.');
+  if($('catch').checked)return throwToCatcher();
+  if(!target)return say('Tap a device to send to, or tick the catch option.');
+  const c=peer.connect(target,{reliable:true});
+  say('Connecting to '+roster[target]+'...');
+  try{await openConn(c);}catch(e){return say('Could not reach '+roster[target]+'.');}
+  await stream(c);say('Sent '+file.name+' to '+roster[target]+' ✔');
+}
+async function throwToCatcher(){
+  const ids=Object.keys(roster).filter(i=>i!==myId);
+  if(!ids.length)return say('No other device in the room.');
+  say('Thrown! Waiting for a phone to catch it...');
+  const conns=[];let winner=null;
+  const w=await new Promise(res=>{
+    ids.forEach(i=>{const c=peer.connect(i,{reliable:true});conns.push(c);
+      c.on('open',()=>c.send({t:'offer',name:myName,file:file.name}));
+      c.on('data',d=>{if(d&&d.t==='catch'&&!winner){winner=c;res(c);}});
+    });
+    setTimeout(()=>res(null),12000);
+  });
+  conns.forEach(c=>{if(c!==w)c.close();});
+  if(!w)return say('Nobody caught it. Show an open palm to the other phone camera, or tap Catch there.');
+  await stream(w);say('Caught by '+(roster[w.peer]||'a device')+' ✔');
+}
+$('send').onclick=sendFile;
+
+// ---------- Gesture ----------
+const v=$('v'),cv=$('c'),ctx=cv.getContext('2d'),st=$('state');
+let hands,running=false,streak={g:'',n:0};
+function classify(lm){
+  const w=lm[0],d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+  let ext=0;[[8,6],[12,10],[16,14],[20,18]].forEach(([t,p])=>{if(d(lm[t],w)>d(lm[p],w)*1.1)ext++;});
+  return ext>=4?'open':ext===0?'fist':'other';
+}
+function onResults(r){
+  cv.width=v.videoWidth;cv.height=v.videoHeight;ctx.clearRect(0,0,cv.width,cv.height);
+  let g='none';
+  if(r.multiHandLandmarks&&r.multiHandLandmarks[0]){
+    const lm=r.multiHandLandmarks[0];g=classify(lm);
+    ctx.fillStyle=g==='fist'?'#e8590c':'#2fd08a';
+    lm.forEach(p=>{ctx.beginPath();ctx.arc(p.x*cv.width,p.y*cv.height,5,0,7);ctx.fill();});
+  }
+  streak=g===streak.g?{g,n:streak.n+1}:{g,n:1};
+  if(streak.n<6||Date.now()<cool)return;
+  if(offer&&g==='open'){catchNow();return;}
+  if(state==='idle'&&g==='fist'){
+    if(!file||(!target&&!$('catch').checked)){st.textContent='Pick file and device first';return;}
+    state='grabbed';st.textContent='Grabbed. Open hand to throw';st.className='grab';
+  }else if(state==='grabbed'&&g==='open'){
+    state='idle';cool=Date.now()+3000;st.textContent='Thrown!';st.className='';sendFile();
+  }else if(state==='idle'&&g==='open'){st.textContent='Ready. Make a fist to grab';}
+}
+$('cam').onclick=async()=>{
+  if(running)return;
+  try{
+    v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480}});
+    await v.play();
+  }catch(e){return say('Camera blocked. Allow camera access and reload.');}
+  hands=new Hands({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/'+f});
+  hands.setOptions({maxNumHands:1,modelComplexity:0,minDetectionConfidence:.6,minTrackingConfidence:.5});
+  hands.onResults(onResults);running=true;st.textContent='Show your hand';
+  (async function loop(){if(!running)return;await hands.send({image:v});requestAnimationFrame(loop);})();
+};
+</script>
+</body>
+</html>
