@@ -46,7 +46,9 @@ small{color:var(--mute)}
   <div class="row" id="peers"><small>No other device yet. Open this page on another device and join the same room.</small></div>
   <p><label><input type="checkbox" id="catch"> Throw to whichever phone catches it</label><br><small>That phone shows an open palm to its camera, or taps Catch.</small></p>
   <div id="incoming" class="row" hidden><b id="incTxt"></b><button class="acc" id="catchBtn">Catch</button></div>
-  <p><label>3. Make a fist to grab, then open your hand to throw</label></p>
+  <p><label>3. Choose gesture mode</label><br>
+  <label><input type="checkbox" id="directional"> Directional throw: make a fist, move it clearly towards the other phone, then open your hand</label><br>
+  <small>Leave unchecked to keep the original fist-then-open gesture.</small></p>
   <div id="stage"><video id="v" playsinline muted></video><canvas id="c"></canvas><div id="state">Camera off</div></div>
   <div class="row" style="margin-top:10px"><button id="cam">Start camera</button><button class="acc" id="send">Send now</button></div>
   <p id="msg"></p>
@@ -160,7 +162,7 @@ $('send').onclick=sendFile;
 
 // ---------- Gesture ----------
 const v=$('v'),cv=$('c'),ctx=cv.getContext('2d'),st=$('state');
-let hands,running=false,streak={g:'',n:0};
+let hands,running=false,streak={g:'',n:0},fistStart=null,fistMoved=false;
 function classify(lm){
   const w=lm[0],d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
   let ext=0;[[8,6],[12,10],[16,14],[20,18]].forEach(([t,p])=>{if(d(lm[t],w)>d(lm[p],w)*1.1)ext++;});
@@ -168,20 +170,33 @@ function classify(lm){
 }
 function onResults(r){
   cv.width=v.videoWidth;cv.height=v.videoHeight;ctx.clearRect(0,0,cv.width,cv.height);
-  let g='none';
+  let g='none',center=null;
   if(r.multiHandLandmarks&&r.multiHandLandmarks[0]){
     const lm=r.multiHandLandmarks[0];g=classify(lm);
+    center={x:lm[9].x,y:lm[9].y};
     ctx.fillStyle=g==='fist'?'#e8590c':'#2fd08a';
     lm.forEach(p=>{ctx.beginPath();ctx.arc(p.x*cv.width,p.y*cv.height,5,0,7);ctx.fill();});
+  }
+  if(state==='grabbed'&&g==='fist'&&center&&$('directional').checked&&fistStart){
+    const dx=center.x-fistStart.x,dy=center.y-fistStart.y;
+    if(Math.hypot(dx,dy)>=0.12)fistMoved=true;
+    if(Date.now()-fistStart.t>2500&&!fistMoved){
+      fistStart={...center,t:Date.now()};
+    }
   }
   streak=g===streak.g?{g,n:streak.n+1}:{g,n:1};
   if(streak.n<6||Date.now()<cool)return;
   if(offer&&g==='open'){catchNow();return;}
   if(state==='idle'&&g==='fist'){
     if(!file||(!target&&!$('catch').checked)){st.textContent='Pick file and device first';return;}
-    state='grabbed';st.textContent='Grabbed. Open hand to throw';st.className='grab';
+    state='grabbed';fistStart=center?{...center,t:Date.now()}:null;fistMoved=false;
+    st.textContent=$('directional').checked?'Grabbed. Move fist, then open hand':'Grabbed. Open hand to throw';st.className='grab';
   }else if(state==='grabbed'&&g==='open'){
-    state='idle';cool=Date.now()+3000;st.textContent='Thrown!';st.className='';sendFile();
+    if($('directional').checked&&!fistMoved){
+      st.textContent='Move your closed fist towards the other phone, then open it';
+      return;
+    }
+    state='idle';fistStart=null;fistMoved=false;cool=Date.now()+3000;st.textContent='Thrown!';st.className='';sendFile();
   }else if(state==='idle'&&g==='open'){st.textContent='Ready. Make a fist to grab';}
 }
 $('cam').onclick=async()=>{
