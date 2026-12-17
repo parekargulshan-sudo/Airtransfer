@@ -143,8 +143,10 @@ async function sendFile(){
   await stream(c);say('Sent '+file.name+' to '+roster[target]+' ✔');
 }
 async function throwToCatcher(){
-  const ids=Object.keys(roster).filter(i=>i!==myId);
-  if(!ids.length)return say('No other device in the room.');
+  const ids=$('catch').checked
+    ? Object.keys(roster).filter(i=>i!==myId)
+    : (target && roster[target] ? [target] : []);
+  if(!ids.length)return say('Choose a receiving device first.');
   say('Thrown! Waiting for a phone to catch it...');
   const conns=[];let winner=null;
   const w=await new Promise(res=>{
@@ -170,8 +172,10 @@ function classify(lm){
 }
 function stopCamera(){
   running=false;
+  v.pause();
   if(v.srcObject){v.srcObject.getTracks().forEach(track=>track.stop());v.srcObject=null;}
-  if(hands){try{hands.close();}catch(e){}hands=null;}
+  const oldHands=hands;hands=null;
+  if(oldHands){try{Promise.resolve(oldHands.close()).catch(()=>{});}catch(e){}}
   ctx.clearRect(0,0,cv.width,cv.height);
   st.textContent='Camera off';st.className='';
   $('cam').textContent='Start camera';
@@ -201,12 +205,10 @@ function onResults(r){
   }
   if(state==='idle'&&g==='fist'){
     if(!file||(!target&&!$('catch').checked)){st.textContent='Pick file and device first';return;}
-    if($('catch').checked){
-      state='grabbed';st.textContent='File picked up';st.className='grab';
-      stopCamera();throwToCatcher();return;
-    }
-    state='grabbed';fistStart=center?{...center,t:Date.now()}:null;fistMoved=false;
-    st.textContent=$('directional').checked?'Grabbed. Move fist, then open hand':'Grabbed. Open hand to throw';st.className='grab';
+    state='grabbed';fistStart=null;fistMoved=false;
+    st.textContent='File picked up';st.className='grab';
+    stopCamera();
+    throwToCatcher();return;
   }else if(state==='grabbed'&&g==='open'){
     if($('directional').checked&&!fistMoved){
       st.textContent='Move your closed fist towards the other phone, then open it';
