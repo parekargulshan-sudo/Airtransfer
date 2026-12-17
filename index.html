@@ -130,14 +130,14 @@ async function stream(c){
   while(dc.bufferedAmount>0)await new Promise(r=>setTimeout(r,30));
   c.send({t:'end'});setTimeout(()=>c.close(),1500);
 }
-const openConn=c=>new Promise((ok,no)=>{c.on('open',ok);c.on('error',no);setTimeout(no,10000);});
+const openConn=c=>new Promise((ok,no)=>{let done=false;const finish=(fn,v)=>{if(done)return;done=true;clearTimeout(timer);fn(v);};const timer=setTimeout(()=>finish(no,new Error('timeout after 10 seconds')),12000);c.on('open',()=>finish(ok));c.on('error',e=>finish(no,e));c.on('close',()=>finish(no,new Error('connection closed before opening')));});
 async function sendFile(){
   if(!file)return say('Pick a file first.');
   if($('catch').checked)return throwToCatcher();
   if(!target)return say('Tap a device to send to, or tick the catch option.');
   const c=peer.connect(target,{reliable:true});
   say('Connecting to '+roster[target]+'...');
-  try{await openConn(c);}catch(e){return say('Could not reach '+roster[target]+'.');}
+  try{await openConn(c);}catch(e){const detail=e&&(e.type||e.message)||'unknown error';return say('Could not reach '+roster[target]+'. Reason: '+detail);}
   await stream(c);say('Sent '+file.name+' to '+roster[target]+' ✔');
 }
 async function throwToCatcher(){
