@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
                 val target = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                     ?: error("Cannot create file in Downloads")
                 try {
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
                     contentResolver.openOutputStream(target)?.use { out ->
                         val buffer = ByteArray(64 * 1024)
                         var left = length
@@ -131,13 +132,21 @@ class MainActivity : ComponentActivity() {
                             val n = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
                             if (n < 0) error("Transfer interrupted")
                             out.write(buffer, 0, n)
+                            digest.update(buffer, 0, n)
                             left -= n
                         }
                     } ?: error("Cannot write received file")
+                    val receivedDigest = ByteArray(32)
+                    input.readFully(receivedDigest)
+                    if (!java.security.MessageDigest.isEqual(digest.digest(), receivedDigest)) {
+                        error("File integrity check failed")
+                    }
                     contentResolver.update(target, ContentValues().apply {
                         put(MediaStore.Downloads.IS_PENDING, 0)
                     }, null, null)
-                    runOnUiThread { info.text = "Received: " + name + "\nSaved in Downloads/AirTransfer" }
+                    output.writeUTF("COMPLETE")
+                    output.flush()
+                    runOnUiThread { info.text = "Received and verified: " + name + "\nSaved in Downloads/AirTransfer" }
                 } catch (e: Exception) {
                     contentResolver.delete(target, null, null)
                     throw e
@@ -182,6 +191,7 @@ class MainActivity : ComponentActivity() {
                     out.writeLong(fileSize)
                     out.flush()
                     if (input.readUTF() != "ACCEPT") error("Receiver rejected the file")
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
                     contentResolver.openInputStream(uri)?.use { source ->
                         val buffer = ByteArray(64 * 1024)
                         var sent = 0L
@@ -189,11 +199,14 @@ class MainActivity : ComponentActivity() {
                             val n = source.read(buffer)
                             if (n < 0) break
                             out.write(buffer, 0, n)
+                            digest.update(buffer, 0, n)
                             sent += n
-                            val pct = (sent * 100 / fileSize).toInt()
+                            val pct = if (fileSize > 0) (sent * 100 / fileSize).toInt() else 100
                             runOnUiThread { info.text = "Sending " + fileName + " — " + pct + "%" }
                         }
+                        out.write(digest.digest())
                         out.flush()
+                        if (input.readUTF() != "COMPLETE") error("Receiver could not verify the file")
                     } ?: error("Cannot read selected file")
                 }
                 runOnUiThread { info.text = "Sent successfully: " + fileName }
