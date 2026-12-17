@@ -168,6 +168,14 @@ function classify(lm){
   let ext=0;[[8,6],[12,10],[16,14],[20,18]].forEach(([t,p])=>{if(d(lm[t],w)>d(lm[p],w)*1.1)ext++;});
   return ext>=4?'open':ext===0?'fist':'other';
 }
+function stopCamera(){
+  running=false;
+  if(v.srcObject){v.srcObject.getTracks().forEach(track=>track.stop());v.srcObject=null;}
+  if(hands){try{hands.close();}catch(e){}hands=null;}
+  ctx.clearRect(0,0,cv.width,cv.height);
+  st.textContent='Camera off';st.className='';
+  $('cam').textContent='Start camera';
+}
 function onResults(r){
   cv.width=v.videoWidth;cv.height=v.videoHeight;ctx.clearRect(0,0,cv.width,cv.height);
   let g='none',center=null;
@@ -196,7 +204,7 @@ function onResults(r){
       st.textContent='Move your closed fist towards the other phone, then open it';
       return;
     }
-    state='idle';fistStart=null;fistMoved=false;cool=Date.now()+3000;st.textContent='Thrown!';st.className='';sendFile();
+    state='idle';fistStart=null;fistMoved=false;cool=Date.now()+3000;st.textContent='Thrown!';st.className='';stopCamera();sendFile();
   }else if(state==='idle'&&g==='open'){st.textContent='Ready. Make a fist to grab';}
 }
 $('cam').onclick=async()=>{
