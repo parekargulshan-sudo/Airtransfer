@@ -44,7 +44,7 @@ small{color:var(--mute)}
   <p><label>1. Pick a file</label><br><input type="file" id="file"> <small id="fname"></small></p>
   <p><label>2. Tap the device to send to</label></p>
   <div class="row" id="peers"><small>No other device yet. Open this page on another device and join the same room.</small></div>
-  <p><label><input type="checkbox" id="catch"> Throw to whichever phone catches it</label><br><small>That phone shows an open palm to its camera, or taps Catch.</small></p>
+  <p><label><input type="checkbox" id="catch"> Throw to whichever phone catches it</label><br><small>On the receiving phone, start its camera, make a fist, then open your hand. Its camera turns off and receiving begins.</small></p>
   <div id="incoming" class="row" hidden><b id="incTxt"></b><button class="acc" id="catchBtn">Catch</button></div>
   <p><label>3. Choose gesture mode</label><br>
   <label><input type="checkbox" id="directional"> Directional throw: make a fist, move it clearly towards the other phone, then open your hand</label><br>
@@ -104,7 +104,7 @@ function renderPeers(){
 function onData(c,d){
   if(d&&d.t==='hi'&&isHub){c._pid=d.id;hubConns[d.id]=c;roster[d.id]=d.name;broadcast();renderPeers();return;}
   if(d&&d.t==='offer'){offer={c,file:d.file};$('incoming').hidden=false;$('incTxt').textContent=d.name+' is throwing '+d.file+'. Show open palm to catch.';
-    setTimeout(()=>{if(offer&&offer.c===c){offer=null;$('incoming').hidden=true;}},12000);return;}
+    setTimeout(()=>{if(offer&&offer.c===c){offer=null;$('incoming').hidden=true;}},30000);return;}
   if(d&&d.t==='meta'){c._rx={meta:d,parts:[],n:0};say('Receiving '+d.name+'...');return;}
   if(d&&d.t==='end'&&c._rx){
     const m=c._rx.meta,url=URL.createObjectURL(new Blob(c._rx.parts,{type:m.type}));
@@ -116,7 +116,7 @@ function onData(c,d){
   if(c._rx&&(d instanceof ArrayBuffer||ArrayBuffer.isView(d))){c._rx.parts.push(d);}
 }
 
-function catchNow(){if(!offer)return;offer.c.send({t:'catch'});say('Catching '+offer.file+'...');offer=null;$('incoming').hidden=true;}
+function catchNow(){if(!offer)return;const name=offer.file;offer.c.send({t:'catch'});say('Receiving '+name+'...');offer=null;$('incoming').hidden=true;}
 $('catchBtn').onclick=catchNow;
 
 // ---------- Send ----------
@@ -194,9 +194,17 @@ function onResults(r){
   }
   streak=g===streak.g?{g,n:streak.n+1}:{g,n:1};
   if(streak.n<6||Date.now()<cool)return;
-  if(offer&&g==='open'){catchNow();return;}
+  if(offer){
+    if(state==='idle'&&g==='fist'){state='catch-grabbed';st.textContent='File caught in your fist. Open hand to receive';st.className='grab';return;}
+    if(state==='catch-grabbed'&&g==='open'){state='idle';stopCamera();catchNow();return;}
+    return;
+  }
   if(state==='idle'&&g==='fist'){
     if(!file||(!target&&!$('catch').checked)){st.textContent='Pick file and device first';return;}
+    if($('catch').checked){
+      state='grabbed';st.textContent='File picked up';st.className='grab';
+      stopCamera();throwToCatcher();return;
+    }
     state='grabbed';fistStart=center?{...center,t:Date.now()}:null;fistMoved=false;
     st.textContent=$('directional').checked?'Grabbed. Move fist, then open hand':'Grabbed. Open hand to throw';st.className='grab';
   }else if(state==='grabbed'&&g==='open'){
